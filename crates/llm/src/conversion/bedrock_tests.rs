@@ -1667,6 +1667,67 @@ fn test_embeddings_cohere_with_passthrough_fields() {
 	assert_eq!(bedrock_req.output_dimension, None);
 }
 
+const EMBED_PROFILE_ARN: &str =
+	"arn:aws:bedrock:eu-west-1:123456789012:application-inference-profile/abc123";
+
+#[test]
+fn test_embeddings_cohere_v4_inference_profile_uses_original_model() {
+	let req = types::embeddings::Request {
+		model: Some(EMBED_PROFILE_ARN.to_string()),
+		input: json!(["hello", "world"]),
+		user: None,
+		encoding_format: None,
+		dimensions: Some(512),
+		rest: json!({"input_type": "search_document"}),
+	};
+
+	let translated =
+		from_embeddings::translate_with_original_model(&req, Some("cohere-embed-v4")).unwrap();
+	let bedrock_req: bedrock::CohereEmbeddingRequest = serde_json::from_slice(&translated).unwrap();
+
+	assert_eq!(bedrock_req.texts, vec!["hello", "world"]);
+	assert_eq!(bedrock_req.input_type, "search_document");
+	assert_eq!(bedrock_req.output_dimension, Some(512));
+}
+
+#[test]
+fn test_embeddings_cohere_v3_inference_profile_uses_original_model() {
+	let req = types::embeddings::Request {
+		model: Some(EMBED_PROFILE_ARN.to_string()),
+		input: json!("hello"),
+		user: None,
+		encoding_format: None,
+		dimensions: Some(512),
+		rest: json!({}),
+	};
+
+	let translated =
+		from_embeddings::translate_with_original_model(&req, Some("cohere-embed-multilingual-v3"))
+			.unwrap();
+	let bedrock_req: bedrock::CohereEmbeddingRequest = serde_json::from_slice(&translated).unwrap();
+
+	assert_eq!(bedrock_req.texts, vec!["hello"]);
+	assert_eq!(bedrock_req.output_dimension, None);
+}
+
+#[test]
+fn test_embeddings_inference_profile_without_original_model_uses_titan() {
+	let req = types::embeddings::Request {
+		model: Some(EMBED_PROFILE_ARN.to_string()),
+		input: json!("hello"),
+		user: None,
+		encoding_format: None,
+		dimensions: None,
+		rest: json!({}),
+	};
+
+	let translated = from_embeddings::translate_with_original_model(&req, None).unwrap();
+	let bedrock_req: bedrock::AmazonTitanV2EmbeddingRequest =
+		serde_json::from_slice(&translated).unwrap();
+
+	assert_eq!(bedrock_req.input_text, "hello");
+}
+
 #[test]
 fn test_embeddings_translation_nova() {
 	let req = types::embeddings::Request {
@@ -1836,6 +1897,37 @@ fn test_embeddings_response_translation_cohere() {
 		vec![0.4_f32, 0.5_f32, 0.6_f32]
 	);
 	assert_eq!(openai_resp.usage.prompt_tokens, 10);
+}
+
+#[test]
+fn test_embeddings_response_cohere_inference_profile_uses_original_model() {
+	let bedrock_resp = json!({
+		"embeddings": {
+			"float": [[0.1, 0.2, 0.3]]
+		},
+		"id": "123",
+		"texts": ["hello"]
+	});
+	let bytes = serde_json::to_vec(&bedrock_resp).unwrap();
+	let headers = HeaderMap::new();
+
+	let translated = from_embeddings::translate_response_with_original_model(
+		&bytes,
+		&headers,
+		EMBED_PROFILE_ARN,
+		Some("cohere-embed-v4"),
+	)
+	.unwrap();
+	let openai_resp = translated
+		.serialize()
+		.and_then(|b| serde_json::from_slice::<types::embeddings::typed::Response>(&b))
+		.unwrap();
+
+	assert_eq!(openai_resp.model, EMBED_PROFILE_ARN);
+	assert_eq!(
+		openai_resp.data[0].embedding,
+		vec![0.1_f32, 0.2_f32, 0.3_f32]
+	);
 }
 
 #[test]
